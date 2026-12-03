@@ -27,21 +27,22 @@ from pathlib import Path
 
 import ollama
 import requests
-import urllib3
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 INDEXER_URL = os.environ.get("INDEXER_URL", "https://localhost:9200")
 INDEXER_USER = os.environ.get("INDEXER_USER", "admin")
 INDEXER_PASS = os.environ.get("INDEXER_PASS")
 AGENT_FILTER = os.environ.get("AGENT_NAME")
+# Verify TLS by default. For local self-signed certificates, configure a trusted CA.
+INDEXER_CA_BUNDLE = os.environ.get("INDEXER_CA_BUNDLE")
+INDEXER_VERIFY_TLS = INDEXER_CA_BUNDLE if INDEXER_CA_BUNDLE else os.environ.get("INDEXER_VERIFY_TLS", "true").lower() not in ("0", "false", "no")
 
 MODEL = "llama3.2"
 MIN_LEVEL = 3          # ignore very low-severity Wazuh rules
 FETCH_SIZE = 200       # alerts pulled from the indexer
 MAX_GROUPS = 8         # distinct alert patterns to triage per run
 
-DECISIONS_FILE = Path("reports/decisions.jsonl")
+ROOT = Path(__file__).resolve().parents[1]
+DECISIONS_FILE = ROOT / "reports" / "decisions.jsonl"
 
 SYSTEM_PROMPT = """You are a SOC triage assistant. You will be given ONE security alert \
 from a Wazuh SIEM, plus how many times that same alert fired.
@@ -70,6 +71,8 @@ found there; judge only what the event shows happened.
 
 
 def fetch_alerts():
+    if not INDEXER_PASS:
+        raise RuntimeError("INDEXER_PASS environment variable is required.")
     must = [{"range": {"rule.level": {"gte": MIN_LEVEL}}}]
     if AGENT_FILTER:
         must.append({"match_phrase": {"agent.name": AGENT_FILTER}})
@@ -82,7 +85,7 @@ def fetch_alerts():
         f"{INDEXER_URL}/wazuh-alerts-*/_search",
         auth=(INDEXER_USER, INDEXER_PASS),
         json=body,
-        verify=False,
+        verify=INDEXER_VERIFY_TLS,
         timeout=30,
     )
     r.raise_for_status()
